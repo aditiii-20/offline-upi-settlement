@@ -1,0 +1,20 @@
+package com.offlineupi.settlement.domain;
+
+public enum RejectionReason {
+    UNKNOWN_KEY,
+    TAMPERED,
+    UNKNOWN_DEVICE,
+    BAD_SIGNATURE,
+    DEVICE_BLOCKED,
+    PAYER_MISMATCH,
+    INVALID_AMOUNT,
+    FUTURE_DATED,
+    STALE,
+    DOUBLE_SPEND,
+    UNKNOWN_VOUCHER,
+    VOUCHER_CLOSED,
+    VOUCHER_EXPIRED,
+    OVERSPEND,
+    UNKNOWN_PAYEE,
+    INSUFFICIENT_ESCROW
+}

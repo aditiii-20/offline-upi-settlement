@@ -1,0 +1,89 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: bridge-gateway
+  threads:
+    virtual:
+      enabled: true
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      timeout: 500ms
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:9092}
+    producer:
+      acks: all
+      compression-type: lz4
+      properties:
+        enable.idempotence: true
+        linger.ms: 5
+        max.block.ms: 5000
+        request.timeout.ms: 5000
+        delivery.timeout.ms: 10000
+    template:
+      observation-enabled: true
+
+resilience4j:
+  ratelimiter:
+    configs:
+      bridge:
+        limit-for-period: ${BRIDGE_PACKETS_PER_SECOND:5000}
+        limit-refresh-period: 1s
+        timeout-duration: 0
+  bulkhead:
+    instances:
+      ingest:
+        max-concurrent-calls: ${INGEST_MAX_CONCURRENT:128}
+        max-wait-duration: 0
+  circuitbreaker:
+    instances:
+      kafka:
+        sliding-window-size: 20
+        minimum-number-of-calls: 10
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 10s
+        permitted-number-of-calls-in-half-open-state: 3
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus,metrics
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  tracing:
+    sampling:
+      probability: 1.0
+  otlp:
+    tracing:
+      endpoint: ${OTLP_ENDPOINT:http://localhost:4318/v1/traces}
+  metrics:
+    tags:
+      application: bridge-gateway
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true
+
+offlineupi:
+  gateway:
+    dedupe: ${GATEWAY_DEDUPE:redis}       # redis | memory
+    dedupe-ttl: 48h
+    max-batch-size: 500
+    max-body-bytes: 4194304
+    max-packet-bytes: 8192
+    timestamp-skew: 5m
+    publish-timeout: 10s
+    # Provisioned bridge credentials. In production these come from a secret store, one per bridge app install.
+    bridges:
+      bridge-alpha: ${BRIDGE_ALPHA_SECRET:alpha-dev-secret-change-me}
+      bridge-beta: ${BRIDGE_BETA_SECRET:beta-dev-secret-change-me}
+      bridge-loadtest: ${BRIDGE_LOADTEST_SECRET:loadtest-dev-secret-change-me}
+
+logging:
+  pattern:
+    level: "%5p [${spring.application.name},%X{traceId:-},%X{spanId:-}]"
