@@ -91,6 +91,15 @@ same money twice, and prints settlement results, the fraud alert, balances and t
 | Jaeger traces | http://localhost:16686 |
 | Prometheus | http://localhost:9090 |
 
+**Grafana during a 5,000-payment surge:** ingest burst, settlement draining the Kafka backlog,
+consumer lag back to about zero, no ledger mismatches.
+
+![Grafana dashboard during a surge](docs/images/grafana-dashboard.png)
+
+**Jaeger:** one bridge upload traced from the gateway through Kafka into the settlement service.
+
+![Jaeger trace of a bridge upload](docs/images/jaeger-trace.png)
+
 ### Reconnection-surge load test
 
 ```bash
