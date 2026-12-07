@@ -9,26 +9,20 @@ Java 21 · Spring Boot 3.5 · Spring Security · Spring Data JPA · Flyway · Po
 Redis · Resilience4j · Micrometer / Prometheus / Grafana · OpenTelemetry / Jaeger ·
 Testcontainers · Docker Compose · GitHub Actions
 
-> **Origin.** This project started from the open-source demo
-> [perryvegehan/UPI_Without_Internet](https://github.com/perryvegehan/UPI_Without_Internet),
-> a single Spring Boot app with a simulated mesh. That demo's README lists what it left
-> unsolved; this repository is a redesign that solves those problems. The table below is the
-> honest diff.
+## Design highlights
 
-## What changed from the original demo
-
-| Original demo | This project |
+| Challenge | How this project handles it |
 |---|---|
-| A sender can pay two shops with the same money; "may settle as REJECTED after the receiver accepted it" | **Offline vouchers** backed by escrow: money is locked before going offline, so every accepted payment up to the limit is guaranteed. **Counter-based double-spend detection** with automatic device freeze and fraud alerts |
-| No sender signature; anyone can post packets | Every payment **Ed25519-signed by a device key**; bridges authenticate with **HMAC over the body** |
-| RSA key regenerated on every restart (in-flight packets lost) | **Persistent, rotatable keys** with `keyId` in every packet; retired keys still decrypt; private keys encrypted at rest |
-| Idempotency in a `ConcurrentHashMap` (lost on restart) | **Database-enforced exactly-once**: unique keys on packet hash, payment id and `(device, counter)`, plus a Redis fast path |
-| Balances edited directly | **Double-entry ledger** with nightly **reconciliation** of four invariants |
-| Single process, synchronous | **Event-driven microservices**: gateway, Kafka, settlement, transactional **outbox**, notifications, dead-letter topic |
-| No back-pressure | Per-bridge **rate limiting**, **bulkhead** and **circuit breaker** (`429` / `503` + `Retry-After`) |
-| H2 in memory, console exposed | PostgreSQL + Flyway; H2 only in tests |
-| 1 test file | **34 automated tests** (46 with the PostgreSQL re-run) incl. 50-bridge concurrency, racing double-spends, tamper and forgery cases; the settlement suite re-runs on real PostgreSQL via Testcontainers |
-| No observability | Prometheus metrics, Grafana dashboard, distributed tracing across HTTP and Kafka |
+| Offline, a sender could pay two shops with the same money, and a payment the receiver accepted could later be rejected | **Offline vouchers** backed by escrow: money is locked before going offline, so every accepted payment up to the limit is guaranteed. **Counter-based double-spend detection** with automatic device freeze and fraud alerts |
+| Anyone could forge a payment or post packets | Every payment **Ed25519-signed by a device key**; bridges authenticate with **HMAC over the body** |
+| Server keys must survive restarts and rotation, or in-flight packets are lost | **Persistent, rotatable keys** with `keyId` in every packet; retired keys still decrypt; private keys encrypted at rest |
+| The same packet arrives many times through many bridges | **Database-enforced exactly-once**: unique keys on packet hash, payment id and `(device, counter)`, plus a Redis fast path |
+| Money must never be created or lost | **Double-entry ledger** with nightly **reconciliation** of four invariants |
+| Thousands of bridges reconnect at once after an outage | **Event-driven microservices**: gateway, Kafka, settlement, transactional **outbox**, notifications, dead-letter topic |
+| Overload must slow bridges down, not lose packets | Per-bridge **rate limiting**, **bulkhead** and **circuit breaker** (`429` / `503` + `Retry-After`) |
+| Durable, versioned storage | PostgreSQL + Flyway; H2 only in tests |
+| Correctness under races and attacks | **34 automated tests** (46 with the PostgreSQL re-run) incl. 50-bridge concurrency, racing double-spends, tamper and forgery cases; the settlement suite re-runs on real PostgreSQL via Testcontainers |
+| Seeing what the system is doing | Prometheus metrics, Grafana dashboard, distributed tracing across HTTP and Kafka |
 
 ## Architecture
 
