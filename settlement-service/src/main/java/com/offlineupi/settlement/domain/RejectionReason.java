@@ -1,8 +1,7 @@
 package com.offlineupi.settlement.domain;
 
 public enum RejectionReason {
-    UNKNOWN_KEY,
-    TAMPERED,
+    MALFORMED,
     UNKNOWN_DEVICE,
     BAD_SIGNATURE,
     DEVICE_BLOCKED,

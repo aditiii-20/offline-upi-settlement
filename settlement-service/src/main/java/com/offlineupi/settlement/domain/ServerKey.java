@@ -2,80 +2,47 @@ package com.offlineupi.settlement.domain;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
-import jakarta.persistence.EnumType;
-import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.time.Instant;
 
-/** A server key pair. The private half is stored AES-GCM encrypted under the master secret. */
+/**
+ * The server's Ed25519 voucher-signing key pair (Base64). There is exactly one row, id 1.
+ * A real bank would keep the private half in an HSM or a cloud key vault instead of a table.
+ */
 @Entity
 @Table(name = "server_keys")
 public class ServerKey {
 
-    @Id
-    @Column(name = "key_id")
-    private String keyId;
+    public static final int ID = 1;
 
-    @Enumerated(EnumType.STRING)
-    @Column(nullable = false)
-    private KeyPurpose purpose;
+    @Id
+    private int id;
 
     @Column(name = "public_key", nullable = false)
     private String publicKey;
 
-    @Column(name = "encrypted_private_key", nullable = false)
-    private String encryptedPrivateKey;
-
-    @Enumerated(EnumType.STRING)
-    @Column(nullable = false)
-    private KeyStatus status;
+    @Column(name = "private_key", nullable = false)
+    private String privateKey;
 
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
-    @Column(name = "retired_at")
-    private Instant retiredAt;
-
     protected ServerKey() {
     }
 
-    public ServerKey(String keyId, KeyPurpose purpose, String publicKey, String encryptedPrivateKey,
-                     Instant createdAt) {
-        this.keyId = keyId;
-        this.purpose = purpose;
+    public ServerKey(String publicKey, String privateKey, Instant createdAt) {
+        this.id = ID;
         this.publicKey = publicKey;
-        this.encryptedPrivateKey = encryptedPrivateKey;
-        this.status = KeyStatus.ACTIVE;
+        this.privateKey = privateKey;
         this.createdAt = createdAt;
-    }
-
-    public void retire(Instant now) {
-        status = KeyStatus.RETIRED;
-        retiredAt = now;
-    }
-
-    public String getKeyId() {
-        return keyId;
-    }
-
-    public KeyPurpose getPurpose() {
-        return purpose;
     }
 
     public String getPublicKey() {
         return publicKey;
     }
 
-    public String getEncryptedPrivateKey() {
-        return encryptedPrivateKey;
-    }
-
-    public KeyStatus getStatus() {
-        return status;
-    }
-
-    public Instant getCreatedAt() {
-        return createdAt;
+    public String getPrivateKey() {
+        return privateKey;
     }
 }

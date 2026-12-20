@@ -17,12 +17,12 @@ import org.springframework.security.web.SecurityFilterChain;
 /**
  * Three trust zones:
  * <ul>
- *   <li>{@code /api/v1/ops/**} - bank operations (accounts, devices, keys, fraud); HTTP Basic, role OPS.</li>
- *   <li>{@code POST /api/v1/devices/{id}/vouchers} - authenticated in the service by the device's Ed25519
- *       signature, not by a password, so it is open at the filter level.</li>
- *   <li>Public: server public keys, health and metrics.</li>
+ *   <li>{@code /api/v1/ops/**} - bank operations (accounts, devices, fraud, reconciliation); HTTP Basic,
+ *       role OPS.</li>
+ *   <li>{@code POST /api/v1/devices/{id}/vouchers} and {@code POST /api/v1/payments/sync} - checked inside the
+ *       service against the device's Ed25519 signature instead of a password, so they are open here.</li>
+ *   <li>Public: the server's voucher public key and the health check.</li>
  * </ul>
- * Packet ingestion does not come through HTTP at all; it arrives over Kafka from the bridge gateway.
  */
 @Configuration
 public class SecurityConfig {
@@ -36,7 +36,8 @@ public class SecurityConfig {
                         .requestMatchers("/api/v1/ops/**").hasRole("OPS")
                         .requestMatchers(HttpMethod.GET, "/api/v1/keys").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/v1/devices/*/vouchers").permitAll()
-                        .requestMatchers("/actuator/health/**", "/actuator/info", "/actuator/prometheus").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/v1/payments/sync").permitAll()
+                        .requestMatchers("/actuator/health/**", "/actuator/info").permitAll()
                         .requestMatchers("/error").permitAll()
                         .anyRequest().denyAll())
                 .httpBasic(Customizer.withDefaults())

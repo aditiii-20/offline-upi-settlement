@@ -109,10 +109,9 @@ public class VoucherService {
 
         Instant expiresAt = now.plus(config.validity());
         vouchers.save(new Voucher(serial, deviceId, device.getOwnerVpa(), amountPaise, now, expiresAt));
-        KeyService.SigningKey signingKey = keys.voucherSigningKey();
         OfflineVoucher voucher = new OfflineVoucher(serial, deviceId, device.getOwnerVpa(), amountPaise,
                 now.toEpochMilli(), expiresAt.toEpochMilli());
-        return DeviceRequests.signVoucher(voucher, signingKey.keyId(), signingKey.privateKey());
+        return DeviceRequests.signVoucher(voucher, keys.signingKey());
     }
 
     /**

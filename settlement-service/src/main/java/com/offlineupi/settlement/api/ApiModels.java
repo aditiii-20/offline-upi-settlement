@@ -3,12 +3,17 @@ package com.offlineupi.settlement.api;
 import com.offlineupi.settlement.domain.Device;
 import com.offlineupi.settlement.domain.FraudAlert;
 import com.offlineupi.settlement.domain.OfflinePayment;
+import com.offlineupi.common.model.SignedPayment;
+import com.offlineupi.settlement.settlement.SettlementResult;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotEmpty;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 
 /** Request and response bodies of the HTTP API. */
@@ -49,18 +54,16 @@ public final class ApiModels {
         }
     }
 
-    public record KeysView(String packetKeyId, String packetPublicKey, String voucherKeyId,
-                           String voucherPublicKey) {
+    public record KeysView(String voucherPublicKey) {
     }
 
     public record PaymentView(String paymentId, String deviceId, long counter, String payerVpa, String payeeVpa,
-                              long amountPaise, String status, String reason, String bridgeId, int hopCount,
-                              Instant signedAt, Instant processedAt) {
+                              long amountPaise, String status, String reason, Instant signedAt,
+                              Instant processedAt) {
         static PaymentView of(OfflinePayment p) {
             return new PaymentView(p.getPaymentId(), p.getDeviceId(), p.getCounter(), p.getPayerVpa(),
                     p.getPayeeVpa(), p.getAmountPaise(), p.getStatus().name(),
-                    p.getReason() == null ? null : p.getReason().name(), p.getBridgeId(), p.getHopCount(),
-                    p.getSignedAt(), p.getProcessedAt());
+                    p.getReason() == null ? null : p.getReason().name(), p.getSignedAt(), p.getProcessedAt());
         }
     }
 
@@ -73,6 +76,17 @@ public final class ApiModels {
     }
 
     public record StatsView(Map<String, Long> paymentsByStatus, Map<String, Long> rejectionsByReason,
-                            Map<String, Long> packetsByOutcome, long fraudAlerts, long pendingOutboxEvents) {
+                            long fraudAlerts) {
+    }
+
+    /** What the merchant's phone uploads when it is back online: every payment it collected offline. */
+    public record SyncRequest(@NotEmpty @Size(max = 500) List<@NotNull SignedPayment> payments) {
+    }
+
+    public record SyncResultView(String paymentId, String outcome, String reason) {
+        static SyncResultView of(SettlementResult r) {
+            return new SyncResultView(r.paymentId(), r.outcome().name(),
+                    r.reason() == null ? null : r.reason().name());
+        }
     }
 }

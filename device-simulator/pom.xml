@@ -10,7 +10,7 @@
     </parent>
 
     <artifactId>device-simulator</artifactId>
-    <name>device-simulator - phones, mesh gossip and the reconnection-surge load test</name>
+    <name>device-simulator - command-line phones that run the end-to-end demo</name>
 
     <dependencies>
         <dependency>

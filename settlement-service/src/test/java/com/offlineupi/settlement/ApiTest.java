@@ -10,11 +10,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.fasterxml.jackson.databind.JsonNode;
 import com.offlineupi.common.crypto.Keys;
 import com.offlineupi.common.json.Json;
+import com.offlineupi.common.model.SignedPayment;
 import com.offlineupi.common.model.SignedVoucher;
 import com.offlineupi.common.protocol.DeviceRequests;
 import com.offlineupi.settlement.support.IntegrationTestBase;
+import com.offlineupi.settlement.support.TestPhone;
 import java.security.KeyPair;
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -101,6 +104,26 @@ class ApiTest extends IntegrationTestBase {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.mismatches").isEmpty())
                 .andExpect(jsonPath("$.sumOfBalancesPaise").value(0));
+    }
+
+    @Test
+    void merchantPhoneSyncsOfflinePaymentsWhenBackOnline() throws Exception {
+        TestPhone alice = phone("alice", 100_000, 50_000);
+        String shop = merchant("shop");
+        SignedPayment chai = alice.pay(shop, 2_000);
+        SignedPayment snacks = alice.pay(shop, 3_000);
+
+        // chai is uploaded twice: by the merchant and again by Alice later. It must count once.
+        mvc.perform(json(post("/api/v1/payments/sync"), Map.of("payments", List.of(chai, snacks, chai))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].outcome").value("SETTLED"))
+                .andExpect(jsonPath("$[1].outcome").value("SETTLED"))
+                .andExpect(jsonPath("$[2].outcome").value("DUPLICATE"));
+
+        assertThat(balances(shop).mainBalancePaise()).isEqualTo(5_000);
+        assertThat(balances(alice.vpa()).offlineEscrowPaise()).isEqualTo(45_000);
+        mvc.perform(json(post("/api/v1/payments/sync"), Map.of("payments", List.of())))
+                .andExpect(status().isBadRequest());
     }
 
     private static org.springframework.test.web.servlet.request.RequestPostProcessor ops() {

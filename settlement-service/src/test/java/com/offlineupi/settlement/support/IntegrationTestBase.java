@@ -3,21 +3,15 @@ package com.offlineupi.settlement.support;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.offlineupi.common.crypto.Keys;
-import com.offlineupi.common.model.IngestedPacket;
-import com.offlineupi.common.model.MeshPacket;
+import com.offlineupi.common.model.SignedPayment;
 import com.offlineupi.common.model.SignedVoucher;
-import com.offlineupi.common.model.Topics;
 import com.offlineupi.common.protocol.DeviceRequests;
-import com.offlineupi.common.protocol.PaymentPackets;
 import com.offlineupi.settlement.account.AccountService;
 import com.offlineupi.settlement.device.DeviceService;
 import com.offlineupi.settlement.domain.Device;
 import com.offlineupi.settlement.domain.DeviceRepository;
 import com.offlineupi.settlement.domain.FraudAlertRepository;
-import com.offlineupi.settlement.domain.KeyPurpose;
 import com.offlineupi.settlement.domain.OfflinePaymentRepository;
-import com.offlineupi.settlement.domain.ServerKey;
-import com.offlineupi.settlement.keys.KeyService;
 import com.offlineupi.settlement.ledger.ReconciliationService;
 import com.offlineupi.settlement.settlement.SettlementResult;
 import com.offlineupi.settlement.settlement.SettlementService;
@@ -30,17 +24,15 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
-import org.springframework.kafka.test.context.EmbeddedKafka;
 import org.springframework.test.context.ActiveProfiles;
 
 /**
- * One shared Spring context for all integration tests: H2 in PostgreSQL mode plus an in-JVM Kafka broker,
- * so the suite runs without Docker. Every test ends by proving the ledger still reconciles.
+ * One shared Spring context for all integration tests, on H2 in PostgreSQL mode, so the suite runs
+ * without Docker. Every test ends by proving the ledger still reconciles.
  */
 @SpringBootTest
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
-@EmbeddedKafka(partitions = 1, topics = {Topics.PACKETS_INGESTED, Topics.PACKETS_DLT, Topics.SETTLEMENT_EVENTS})
 @Import(TestClockConfig.class)
 public abstract class IntegrationTestBase {
 
@@ -52,8 +44,6 @@ public abstract class IntegrationTestBase {
     protected VoucherService vouchers;
     @Autowired
     protected SettlementService settlement;
-    @Autowired
-    protected KeyService keys;
     @Autowired
     protected ReconciliationService reconciliation;
     @Autowired
@@ -85,7 +75,7 @@ public abstract class IntegrationTestBase {
         accounts.open(vpa, name, depositPaise);
         KeyPair deviceKeys = Keys.generateEd25519();
         Device device = devices.register(vpa, Keys.encode(deviceKeys.getPublic()));
-        TestPhone phone = new TestPhone(vpa, device.getId(), deviceKeys, serverPacketKey(), clock);
+        TestPhone phone = new TestPhone(vpa, device.getId(), deviceKeys, clock);
         if (voucherPaise > 0) {
             phone.useVoucher(loadVoucher(phone, voucherPaise));
         }
@@ -100,17 +90,8 @@ public abstract class IntegrationTestBase {
         return vouchers.issue(phone.deviceId(), amountPaise, timestamp, signature);
     }
 
-    protected TestPhone.ServerKeyRef serverPacketKey() {
-        ServerKey key = keys.active(KeyPurpose.PACKET_ENCRYPTION);
-        return new TestPhone.ServerKeyRef(key.getKeyId(), Keys.publicKey(Keys.RSA, key.getPublicKey()));
-    }
-
-    protected IngestedPacket viaBridge(MeshPacket packet, String bridgeId) {
-        return new IngestedPacket(PaymentPackets.packetHash(packet), bridgeId, 3, clock.millis(), packet);
-    }
-
-    protected SettlementResult settle(MeshPacket packet) {
-        return settlement.settle(viaBridge(packet, "bridge-test"));
+    protected SettlementResult settle(SignedPayment payment) {
+        return settlement.settle(payment);
     }
 
     protected AccountService.Balances balances(String vpa) {

@@ -15,28 +15,15 @@ import java.util.Base64;
 public final class Keys {
 
     public static final String ED25519 = "Ed25519";
-    public static final String RSA = "RSA";
 
     private Keys() {
     }
 
     public static KeyPair generateEd25519() {
-        return generate(ED25519, 0);
-    }
-
-    public static KeyPair generateRsa(int bits) {
-        return generate(RSA, bits);
-    }
-
-    private static KeyPair generate(String algorithm, int bits) {
         try {
-            KeyPairGenerator generator = KeyPairGenerator.getInstance(algorithm);
-            if (bits > 0) {
-                generator.initialize(bits);
-            }
-            return generator.generateKeyPair();
+            return KeyPairGenerator.getInstance(ED25519).generateKeyPair();
         } catch (GeneralSecurityException e) {
-            throw new CryptoException("Cannot generate " + algorithm + " key pair", e);
+            throw new CryptoException("Cannot generate an Ed25519 key pair", e);
         }
     }
 

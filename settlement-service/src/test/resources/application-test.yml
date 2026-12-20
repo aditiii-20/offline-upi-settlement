@@ -3,25 +3,12 @@ spring:
     url: jdbc:h2:mem:settlement;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH;LOCK_TIMEOUT=10000;DB_CLOSE_DELAY=-1
     username: sa
     password: ""
-  kafka:
-    bootstrap-servers: ${spring.embedded.kafka.brokers}
-
-management:
-  tracing:
-    enabled: false
 
 offlineupi:
-  keys:
-    rsa-bits: 2048
   vouchers:
     expiry-check-interval-ms: 3600000
-  outbox:
-    poll-interval-ms: 200
 
 logging:
   level:
-    org.apache.kafka: warn
-    kafka: warn
-    org.apache.zookeeper: warn
     # concurrency tests deliberately provoke unique-key races; the losers are retried, not errors
     org.hibernate.engine.jdbc.spi.SqlExceptionHelper: off

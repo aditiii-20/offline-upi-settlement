@@ -24,8 +24,8 @@ public final class DeviceRequests {
         return Signatures.signBase64(deviceKey, loadVoucherMessage(deviceId, amountPaise, timestampMs));
     }
 
-    public static SignedVoucher signVoucher(OfflineVoucher voucher, String keyId, PrivateKey serverKey) {
-        return new SignedVoucher(voucher, keyId, Signatures.signBase64(serverKey, Json.canonicalBytes(voucher)));
+    public static SignedVoucher signVoucher(OfflineVoucher voucher, PrivateKey serverKey) {
+        return new SignedVoucher(voucher, Signatures.signBase64(serverKey, Json.canonicalBytes(voucher)));
     }
 
     /** A merchant can run this offline with the server's cached voucher public key. */

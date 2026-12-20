@@ -4,7 +4,7 @@ import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.stereotype.Component;
 
-/** Creates the first packet and voucher keys on a fresh database. */
+/** Creates the voucher signing key on a fresh database. */
 @Component
 class KeyBootstrap implements ApplicationRunner {
 
@@ -16,6 +16,6 @@ class KeyBootstrap implements ApplicationRunner {
 
     @Override
     public void run(ApplicationArguments args) {
-        keyService.ensureActiveKeys();
+        keyService.ensureKeyExists();
     }
 }

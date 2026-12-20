@@ -20,8 +20,6 @@
     <modules>
         <module>common</module>
         <module>settlement-service</module>
-        <module>bridge-gateway</module>
-        <module>notification-service</module>
         <module>device-simulator</module>
     </modules>
 
@@ -29,7 +27,6 @@
         <java.version>21</java.version>
         <!-- newer Byte Buddy so Hibernate/Mockito also run on JDK 22+ during local development -->
         <byte-buddy.version>1.18.17</byte-buddy.version>
-        <resilience4j.version>2.4.0</resilience4j.version>
     </properties>
 
     <dependencyManagement>
@@ -38,11 +35,6 @@
                 <groupId>com.offlineupi</groupId>
                 <artifactId>common</artifactId>
                 <version>${project.version}</version>
-            </dependency>
-            <dependency>
-                <groupId>io.github.resilience4j</groupId>
-                <artifactId>resilience4j-spring-boot3</artifactId>
-                <version>${resilience4j.version}</version>
             </dependency>
         </dependencies>
     </dependencyManagement>

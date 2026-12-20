@@ -5,8 +5,6 @@ import com.offlineupi.settlement.api.ApiModels.PaymentView;
 import com.offlineupi.settlement.api.ApiModels.StatsView;
 import com.offlineupi.settlement.domain.FraudAlertRepository;
 import com.offlineupi.settlement.domain.OfflinePaymentRepository;
-import com.offlineupi.settlement.domain.OutboxEventRepository;
-import com.offlineupi.settlement.domain.ProcessedPacketRepository;
 import com.offlineupi.settlement.error.ApiException;
 import com.offlineupi.settlement.ledger.ReconciliationService;
 import com.offlineupi.settlement.voucher.VoucherService;
@@ -24,19 +22,14 @@ import org.springframework.web.bind.annotation.RestController;
 class OpsController {
 
     private final OfflinePaymentRepository payments;
-    private final ProcessedPacketRepository packets;
     private final FraudAlertRepository fraudAlerts;
-    private final OutboxEventRepository outbox;
     private final ReconciliationService reconciliation;
     private final VoucherService vouchers;
 
-    OpsController(OfflinePaymentRepository payments, ProcessedPacketRepository packets,
-                  FraudAlertRepository fraudAlerts, OutboxEventRepository outbox,
+    OpsController(OfflinePaymentRepository payments, FraudAlertRepository fraudAlerts,
                   ReconciliationService reconciliation, VoucherService vouchers) {
         this.payments = payments;
-        this.packets = packets;
         this.fraudAlerts = fraudAlerts;
-        this.outbox = outbox;
         this.reconciliation = reconciliation;
         this.vouchers = vouchers;
     }
@@ -60,8 +53,7 @@ class OpsController {
 
     @GetMapping("/stats")
     StatsView stats() {
-        return new StatsView(toMap(payments.countByStatus()), toMap(payments.countByReason()),
-                toMap(packets.countByOutcome()), fraudAlerts.count(), outbox.countByPublishedAtIsNull());
+        return new StatsView(toMap(payments.countByStatus()), toMap(payments.countByReason()), fraudAlerts.count());
     }
 
     @GetMapping("/ledger/reconciliation")

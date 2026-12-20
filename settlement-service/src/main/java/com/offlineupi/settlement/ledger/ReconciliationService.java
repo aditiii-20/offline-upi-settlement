@@ -7,15 +7,12 @@ import com.offlineupi.settlement.domain.EntryDirection;
 import com.offlineupi.settlement.domain.LedgerEntryRepository;
 import com.offlineupi.settlement.domain.VoucherRepository;
 import com.offlineupi.settlement.domain.VoucherStatus;
-import io.micrometer.core.instrument.Gauge;
-import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicLong;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -32,17 +29,13 @@ public class ReconciliationService {
     private final LedgerEntryRepository entries;
     private final VoucherRepository vouchers;
     private final Clock clock;
-    private final AtomicLong lastMismatchCount = new AtomicLong();
 
     public ReconciliationService(AccountRepository accounts, LedgerEntryRepository entries, VoucherRepository vouchers,
-                                 Clock clock, MeterRegistry meters) {
+                                 Clock clock) {
         this.accounts = accounts;
         this.entries = entries;
         this.vouchers = vouchers;
         this.clock = clock;
-        Gauge.builder("offlineupi.reconciliation.mismatches", lastMismatchCount, AtomicLong::get)
-                .description("Invariant violations found by the last reconciliation run")
-                .register(meters);
     }
 
     public record Report(
@@ -96,11 +89,11 @@ public class ReconciliationService {
             mismatches.add("Escrow " + escrow + " != outstanding voucher value " + outstanding);
         }
 
-        lastMismatchCount.set(mismatches.size());
         return new Report(clock.instant(), debits, credits, sumOfBalances, escrow, outstanding, List.copyOf(mismatches));
     }
 
-    @Scheduled(cron = "${offlineupi.reconciliation.cron:0 0 2 * * *}")
+    /** Every night at 2 am. */
+    @Scheduled(cron = "0 0 2 * * *")
     public void nightly() {
         Report report = run();
         if (report.balanced()) {

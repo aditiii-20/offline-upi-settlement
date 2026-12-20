@@ -9,7 +9,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.time.Instant;
 
-/** Outcome of an attributable (correctly signed) offline payment, settled or rejected. */
+/** Outcome of a correctly signed offline payment, settled or rejected. */
 @Entity
 @Table(name = "offline_payments")
 public class OfflinePayment {
@@ -39,15 +39,6 @@ public class OfflinePayment {
     @Column(name = "instruction_hash", nullable = false)
     private String instructionHash;
 
-    @Column(name = "packet_hash", nullable = false)
-    private String packetHash;
-
-    @Column(name = "bridge_id")
-    private String bridgeId;
-
-    @Column(name = "hop_count", nullable = false)
-    private int hopCount;
-
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)
     private PaymentStatus status;
@@ -64,8 +55,8 @@ public class OfflinePayment {
     protected OfflinePayment() {
     }
 
-    public OfflinePayment(PaymentInstruction instruction, String instructionHash, String packetHash, String bridgeId,
-                          int hopCount, PaymentStatus status, RejectionReason reason, Instant processedAt) {
+    public OfflinePayment(PaymentInstruction instruction, String instructionHash, PaymentStatus status,
+                          RejectionReason reason, Instant processedAt) {
         this.paymentId = instruction.paymentId();
         this.deviceId = instruction.deviceId();
         this.counter = instruction.counter();
@@ -74,9 +65,6 @@ public class OfflinePayment {
         this.amountPaise = instruction.amountPaise();
         this.voucherSerial = instruction.voucherSerial();
         this.instructionHash = instructionHash;
-        this.packetHash = packetHash;
-        this.bridgeId = bridgeId;
-        this.hopCount = hopCount;
         this.status = status;
         this.reason = reason;
         this.signedAt = Instant.ofEpochMilli(instruction.createdAtEpochMs());
@@ -113,14 +101,6 @@ public class OfflinePayment {
 
     public String getInstructionHash() {
         return instructionHash;
-    }
-
-    public String getBridgeId() {
-        return bridgeId;
-    }
-
-    public int getHopCount() {
-        return hopCount;
     }
 
     public PaymentStatus getStatus() {

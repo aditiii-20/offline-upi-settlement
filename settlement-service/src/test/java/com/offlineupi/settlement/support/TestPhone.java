@@ -1,35 +1,29 @@
 package com.offlineupi.settlement.support;
 
-import com.offlineupi.common.model.MeshPacket;
+import com.offlineupi.common.model.SignedPayment;
 import com.offlineupi.common.model.PaymentInstruction;
 import com.offlineupi.common.model.SignedVoucher;
 import com.offlineupi.common.protocol.PaymentPackets;
 import java.security.KeyPair;
 import java.security.PrivateKey;
-import java.security.PublicKey;
 import java.time.Clock;
 import java.util.UUID;
 
 /** Plays an honest phone (and, when asked, a dishonest one) in tests. */
 public final class TestPhone {
 
-    public record ServerKeyRef(String keyId, PublicKey publicKey) {
-    }
-
     private final String vpa;
     private final String deviceId;
     private final KeyPair keys;
-    private final ServerKeyRef server;
     private final Clock clock;
     private SignedVoucher voucher;
     private long counter;
     private long cumulative;
 
-    public TestPhone(String vpa, String deviceId, KeyPair keys, ServerKeyRef server, Clock clock) {
+    public TestPhone(String vpa, String deviceId, KeyPair keys, Clock clock) {
         this.vpa = vpa;
         this.deviceId = deviceId;
         this.keys = keys;
-        this.server = server;
         this.clock = clock;
     }
 
@@ -56,17 +50,13 @@ public final class TestPhone {
                 cumulativeValue, voucher.voucher().serial(), clock.millis());
     }
 
-    public MeshPacket seal(PaymentInstruction instruction) {
-        return sealWith(instruction, server);
+    public SignedPayment sign(PaymentInstruction instruction) {
+        return PaymentPackets.sign(instruction, keys.getPrivate());
     }
 
-    public MeshPacket sealWith(PaymentInstruction instruction, ServerKeyRef serverKey) {
-        return PaymentPackets.seal(PaymentPackets.sign(instruction, keys.getPrivate()), serverKey.keyId(),
-                serverKey.publicKey(), 5, clock.millis());
-    }
-
-    public MeshPacket pay(String payee, long amountPaise) {
-        return seal(instruction(payee, amountPaise));
+    /** Signs a payment exactly as the app would: next counter, running total against the voucher. */
+    public SignedPayment pay(String payee, long amountPaise) {
+        return sign(instruction(payee, amountPaise));
     }
 
     public String vpa() {
@@ -83,9 +73,5 @@ public final class TestPhone {
 
     public SignedVoucher voucher() {
         return voucher;
-    }
-
-    public ServerKeyRef server() {
-        return server;
     }
 }

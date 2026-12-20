@@ -11,7 +11,7 @@ import org.springframework.dao.PessimisticLockingFailureException;
  * a lock timeout, a deadlock or a stale version. Such a transaction is retried, and on retry it sees the
  * winner's committed rows and classifies itself correctly.
  */
-final class ConcurrencyConflicts {
+public final class ConcurrencyConflicts {
 
     private static final Set<String> CONFLICT_EXCEPTION_NAMES = Set.of(
             "org.hibernate.exception.ConstraintViolationException",
@@ -28,7 +28,7 @@ final class ConcurrencyConflicts {
     private ConcurrencyConflicts() {
     }
 
-    static boolean isConflict(Throwable error) {
+    public static boolean isConflict(Throwable error) {
         for (Throwable t = error; t != null; t = t.getCause() == t ? null : t.getCause()) {
             if (t instanceof DataIntegrityViolationException
                     || t instanceof PessimisticLockingFailureException

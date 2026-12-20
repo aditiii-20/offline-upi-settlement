@@ -3,13 +3,12 @@ package com.offlineupi.settlement;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.offlineupi.common.crypto.Keys;
-import com.offlineupi.common.model.MeshPacket;
+import com.offlineupi.common.model.SignedPayment;
 import com.offlineupi.common.model.PaymentInstruction;
 import com.offlineupi.common.protocol.PaymentPackets;
 import com.offlineupi.settlement.domain.DeviceStatus;
 import com.offlineupi.settlement.domain.FraudAlert;
 import com.offlineupi.settlement.domain.FraudType;
-import com.offlineupi.settlement.domain.KeyPurpose;
 import com.offlineupi.settlement.domain.OfflinePayment;
 import com.offlineupi.settlement.domain.PaymentStatus;
 import com.offlineupi.settlement.domain.RejectionReason;
@@ -19,7 +18,6 @@ import com.offlineupi.settlement.support.IntegrationTestBase;
 import com.offlineupi.settlement.support.TestPhone;
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.Base64;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -47,18 +45,16 @@ class SettlementEngineTest extends IntegrationTestBase {
         assertThat(balances(alice.vpa()).mainBalancePaise()).isEqualTo(400_000);
         assertThat(balances(shop).mainBalancePaise()).isEqualTo(35_000);
         assertThat(payments.findById(first.paymentId())).get()
-                .extracting(OfflinePayment::getStatus, OfflinePayment::getBridgeId)
-                .containsExactly(PaymentStatus.SETTLED, "bridge-test");
+                .extracting(OfflinePayment::getStatus).isEqualTo(PaymentStatus.SETTLED);
     }
 
     @Test
-    void samePacketArrivingFromFiftyBridgesAtOnceSettlesExactlyOnce() throws Exception {
+    void samePaymentUploadedFiftyTimesAtOnceSettlesExactlyOnce() throws Exception {
         TestPhone alice = phone("alice", 100_000, 50_000);
         String shop = merchant("shop");
-        MeshPacket packet = alice.pay(shop, 10_000);
+        SignedPayment payment = alice.pay(shop, 10_000);
 
-        List<SettlementResult> results = runConcurrently(50,
-                i -> settlement.settle(viaBridge(packet, "bridge-" + i)));
+        List<SettlementResult> results = runConcurrently(50, i -> settle(payment));
 
         assertThat(results).filteredOn(r -> r.outcome() == Outcome.SETTLED).hasSize(1);
         assertThat(results).filteredOn(r -> r.outcome() == Outcome.DUPLICATE).hasSize(49);
@@ -67,13 +63,29 @@ class SettlementEngineTest extends IntegrationTestBase {
     }
 
     @Test
-    void resealedCopyOfTheSamePaymentIsADuplicateNotASecondPayment() {
+    void hundredDifferentPaymentsHittingOneEscrowAndOneMerchantAtOnceAllSettleWithNoLostUpdates() throws Exception {
+        TestPhone alice = phone("alice", 200_000, 150_000);
+        String shop = merchant("shop");
+        // Signed one after another, as a phone would; then uploaded all at once.
+        List<SignedPayment> signed = IntStream.range(0, 100).mapToObj(i -> alice.pay(shop, 1_000)).toList();
+
+        List<SettlementResult> results = runConcurrently(100, i -> settle(signed.get(i)));
+
+        assertThat(results).allMatch(r -> r.outcome() == Outcome.SETTLED);
+        assertThat(results).extracting(SettlementResult::paymentId).doesNotHaveDuplicates();
+        // Every one of the 100 balance updates on both hot accounts survived: none overwrote another.
+        assertThat(balances(shop).mainBalancePaise()).isEqualTo(100_000);
+        assertThat(balances(alice.vpa()).offlineEscrowPaise()).isEqualTo(50_000);
+    }
+
+    @Test
+    void uploadingTheSamePaymentTwiceIsADuplicateNotASecondPayment() {
         TestPhone alice = phone("alice", 100_000, 50_000);
         String shop = merchant("shop");
         PaymentInstruction instruction = alice.instruction(shop, 5_000);
 
-        SettlementResult first = settle(alice.seal(instruction));
-        SettlementResult copy = settle(alice.seal(instruction));
+        SettlementResult first = settle(alice.sign(instruction));
+        SettlementResult copy = settle(alice.sign(instruction));
 
         assertThat(first.outcome()).isEqualTo(Outcome.SETTLED);
         assertThat(copy.outcome()).isEqualTo(Outcome.DUPLICATE);
@@ -90,8 +102,8 @@ class SettlementEngineTest extends IntegrationTestBase {
         PaymentInstruction cheat = mallory.forgedInstruction(shopB, 30_000, honest.counter(),
                 honest.cumulativeSpentPaise());
 
-        assertThat(settle(mallory.seal(honest)).outcome()).isEqualTo(Outcome.SETTLED);
-        SettlementResult second = settle(mallory.seal(cheat));
+        assertThat(settle(mallory.sign(honest)).outcome()).isEqualTo(Outcome.SETTLED);
+        SettlementResult second = settle(mallory.sign(cheat));
 
         assertThat(second.outcome()).isEqualTo(Outcome.REJECTED);
         assertThat(second.reason()).isEqualTo(RejectionReason.DOUBLE_SPEND);
@@ -116,9 +128,9 @@ class SettlementEngineTest extends IntegrationTestBase {
             PaymentInstruction toA = mallory.instruction(shopA, 30_000);
             PaymentInstruction toB = mallory.forgedInstruction(shopB, 30_000, toA.counter(),
                     toA.cumulativeSpentPaise());
-            List<MeshPacket> packets = List.of(mallory.seal(toA), mallory.seal(toB));
+            List<SignedPayment> signed = List.of(mallory.sign(toA), mallory.sign(toB));
 
-            List<SettlementResult> results = runConcurrently(2, i -> settle(packets.get(i)));
+            List<SettlementResult> results = runConcurrently(2, i -> settle(signed.get(i)));
 
             assertThat(results).filteredOn(r -> r.outcome() == Outcome.SETTLED).hasSize(1);
             assertThat(results).filteredOn(r -> r.reason() == RejectionReason.DOUBLE_SPEND).hasSize(1);
@@ -147,54 +159,39 @@ class SettlementEngineTest extends IntegrationTestBase {
 
         assertThat(settle(mallory.pay(shop, 15_000)).outcome()).isEqualTo(Outcome.SETTLED);
         // Claims a cumulative of 10,000 although 15,000 was already spent.
-        SettlementResult lie = settle(mallory.seal(mallory.forgedInstruction(shop, 10_000, 99, 10_000)));
+        SettlementResult lie = settle(mallory.sign(mallory.forgedInstruction(shop, 10_000, 99, 10_000)));
 
         assertThat(lie.reason()).isEqualTo(RejectionReason.OVERSPEND);
         assertThat(balances(shop).mainBalancePaise()).isEqualTo(15_000);
     }
 
     @Test
-    void tamperedUnknownKeyAndForgedPacketsMoveNoMoney() {
+    void tamperedForgedAndUnknownDevicePaymentsMoveNoMoney() {
         TestPhone alice = phone("alice", 100_000, 50_000);
         String shop = merchant("shop");
 
-        MeshPacket genuine = alice.pay(shop, 5_000);
-        byte[] blob = Base64.getDecoder().decode(genuine.ciphertext());
-        blob[blob.length - 5] ^= 0x01;
-        MeshPacket tampered = new MeshPacket(genuine.packetId(), genuine.keyId(), 5, genuine.createdAtEpochMs(),
-                Base64.getEncoder().encodeToString(blob));
-        assertThat(settle(tampered).reason()).isEqualTo(RejectionReason.TAMPERED);
+        // Someone along the way changes the amount after Alice signed it.
+        SignedPayment genuine = alice.pay(shop, 5_000);
+        PaymentInstruction i = genuine.instruction();
+        SignedPayment tampered = new SignedPayment(new PaymentInstruction(i.paymentId(), i.deviceId(), i.payerVpa(),
+                i.payeeVpa(), 50_000, i.counter(), 50_000, i.voucherSerial(), i.createdAtEpochMs()),
+                genuine.signature());
+        assertThat(settle(tampered).reason()).isEqualTo(RejectionReason.BAD_SIGNATURE);
 
-        MeshPacket unknownKey = new MeshPacket("p", "pk-does-not-exist", 5, 0, genuine.ciphertext());
-        assertThat(settle(unknownKey).reason()).isEqualTo(RejectionReason.UNKNOWN_KEY);
+        // Someone signs a payment from Alice's device with their own key.
+        SignedPayment forged = PaymentPackets.sign(alice.instruction(shop, 5_000), Keys.generateEd25519().getPrivate());
+        assertThat(settle(forged).reason()).isEqualTo(RejectionReason.BAD_SIGNATURE);
 
-        PaymentInstruction claimed = alice.instruction(shop, 5_000);
-        MeshPacket forged = PaymentPackets.seal(
-                PaymentPackets.sign(claimed, Keys.generateEd25519().getPrivate()),
-                alice.server().keyId(), alice.server().publicKey(), 5, clock.millis());
-        SettlementResult forgedResult = settle(forged);
-        assertThat(forgedResult.reason()).isEqualTo(RejectionReason.BAD_SIGNATURE);
+        PaymentInstruction ghost = new PaymentInstruction("pay-ghost", "no-such-device", alice.vpa(), shop, 1_000,
+                1, 1_000, null, clock.millis());
+        assertThat(settle(PaymentPackets.sign(ghost, Keys.generateEd25519().getPrivate())).reason())
+                .isEqualTo(RejectionReason.UNKNOWN_DEVICE);
 
         assertThat(balances(shop).mainBalancePaise()).isZero();
         // A forger must not be able to lock the real owner out.
         assertThat(deviceRepository.findById(alice.deviceId())).get()
                 .extracting(d -> d.getStatus()).isEqualTo(DeviceStatus.ACTIVE);
-        assertThat(settle(alice.pay(shop, 5_000)).outcome()).isEqualTo(Outcome.SETTLED);
-    }
-
-    @Test
-    void packetsSealedWithARetiredKeyStillSettleAfterRotation() {
-        TestPhone alice = phone("alice", 100_000, 50_000);
-        String shop = merchant("shop");
-        MeshPacket inFlight = alice.pay(shop, 7_500);
-
-        String newKeyId = keys.rotate(KeyPurpose.PACKET_ENCRYPTION).getKeyId();
-
-        assertThat(newKeyId).isNotEqualTo(inFlight.keyId());
-        assertThat(settle(inFlight).outcome()).isEqualTo(Outcome.SETTLED);
-        assertThat(settle(alice.sealWith(alice.instruction(shop, 2_500), serverPacketKey())).outcome())
-                .isEqualTo(Outcome.SETTLED);
-        assertThat(balances(shop).mainBalancePaise()).isEqualTo(10_000);
+        assertThat(settle(genuine).outcome()).isEqualTo(Outcome.SETTLED);
     }
 
     @Test
@@ -209,21 +206,21 @@ class SettlementEngineTest extends IntegrationTestBase {
 
         assertThat(balances(alice.vpa()).offlineEscrowPaise()).isZero();
         assertThat(balances(alice.vpa()).mainBalancePaise()).isEqualTo(90_000);
-        assertThat(settle(alice.seal(signedBeforeExpiry)).reason()).isEqualTo(RejectionReason.VOUCHER_CLOSED);
+        assertThat(settle(alice.sign(signedBeforeExpiry)).reason()).isEqualTo(RejectionReason.VOUCHER_CLOSED);
         assertThat(balances(shop).mainBalancePaise()).isEqualTo(10_000);
     }
 
     @Test
-    void oldAndFutureDatedPacketsAreRejected() {
+    void oldAndFutureDatedPaymentsAreRejected() {
         TestPhone alice = phone("alice", 100_000, 40_000);
         String shop = merchant("shop");
 
         long eightDaysAgo = clock.millis() - Duration.ofDays(8).toMillis();
         long tomorrow = clock.millis() + Duration.ofDays(1).toMillis();
 
-        assertThat(settle(alice.seal(alice.instructionAt(shop, 1_000, eightDaysAgo))).reason())
+        assertThat(settle(alice.sign(alice.instructionAt(shop, 1_000, eightDaysAgo))).reason())
                 .isEqualTo(RejectionReason.STALE);
-        assertThat(settle(alice.seal(alice.instructionAt(shop, 1_000, tomorrow))).reason())
+        assertThat(settle(alice.sign(alice.instructionAt(shop, 1_000, tomorrow))).reason())
                 .isEqualTo(RejectionReason.FUTURE_DATED);
     }
 

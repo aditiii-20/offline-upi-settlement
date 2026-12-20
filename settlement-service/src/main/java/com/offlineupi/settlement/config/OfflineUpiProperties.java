@@ -7,19 +7,12 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 @ConfigurationProperties("offlineupi")
 public record OfflineUpiProperties(
         @DefaultValue Security security,
-        @DefaultValue KeyProperties keys,
         @DefaultValue Vouchers vouchers,
-        @DefaultValue Settlement settlement,
-        @DefaultValue Outbox outbox) {
+        @DefaultValue Settlement settlement) {
 
     public record Security(
             @DefaultValue("ops") String opsUsername,
             @DefaultValue("ops-password") String opsPassword) {
-    }
-
-    public record KeyProperties(
-            @DefaultValue("dev-only-master-secret-change-me") String masterSecret,
-            @DefaultValue("3072") int rsaBits) {
     }
 
     public record Vouchers(
@@ -31,10 +24,7 @@ public record OfflineUpiProperties(
     }
 
     public record Settlement(
-            @DefaultValue("7d") Duration maxPacketAge,
+            @DefaultValue("7d") Duration maxPaymentAge,
             @DefaultValue("5m") Duration clockSkew) {
-    }
-
-    public record Outbox(@DefaultValue("200") int batchSize) {
     }
 }

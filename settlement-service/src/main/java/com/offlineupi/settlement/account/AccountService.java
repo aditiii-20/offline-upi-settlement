@@ -48,9 +48,15 @@ public class AccountService {
 
     @Transactional
     public Balances deposit(String vpa, long amountPaise) {
+        return deposit(vpa, amountPaise, "deposit:" + vpa);
+    }
+
+    /** {@code reference} is stored on the ledger transaction, e.g. the client's Idempotency-Key. */
+    @Transactional
+    public Balances deposit(String vpa, long amountPaise, String reference) {
         long mainId = requireId(vpa, AccountKind.MAIN);
         long systemId = requireId(SYSTEM_VPA, AccountKind.SYSTEM);
-        ledger.post(TxnType.DEPOSIT, "deposit:" + vpa, Leg.debit(systemId, amountPaise),
+        ledger.post(TxnType.DEPOSIT, reference, Leg.debit(systemId, amountPaise),
                 Leg.credit(mainId, amountPaise));
         return balances(vpa);
     }

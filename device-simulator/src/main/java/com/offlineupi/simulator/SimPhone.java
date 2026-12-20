@@ -1,38 +1,33 @@
 package com.offlineupi.simulator;
 
 import com.offlineupi.common.crypto.Keys;
-import com.offlineupi.common.model.MeshPacket;
 import com.offlineupi.common.model.PaymentInstruction;
+import com.offlineupi.common.model.SignedPayment;
 import com.offlineupi.common.model.SignedVoucher;
 import com.offlineupi.common.protocol.PaymentPackets;
 import java.security.KeyPair;
-import java.util.LinkedHashMap;
+import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 
 /**
- * A phone: holds its Ed25519 key (on Android, inside the Keystore), its voucher and counter, and the packets
- * it is carrying for others in the mesh.
+ * A phone. As a payer it holds its Ed25519 key (on Android, inside the Keystore), its voucher and a counter.
+ * As a merchant it stores the signed payments it received offline (by QR code or Bluetooth) until it can sync.
  */
 final class SimPhone {
 
-    static final int INITIAL_TTL = 6;
-
     private final String name;
     private final String vpa;
-    private final boolean bridge;
     private final KeyPair keys = Keys.generateEd25519();
-    private final Map<String, ApiClient.CarriedPacket> carried = new LinkedHashMap<>();
+    private final List<SignedPayment> received = new ArrayList<>();
     private String deviceId;
     private SignedVoucher voucher;
     private long counter;
     private long cumulative;
 
-    SimPhone(String name, String vpa, boolean bridge) {
+    SimPhone(String name, String vpa) {
         this.name = name;
         this.vpa = vpa;
-        this.bridge = bridge;
     }
 
     void register(ApiClient api) {
@@ -44,6 +39,7 @@ final class SimPhone {
         cumulative = 0;
     }
 
+    /** What an honest app does for each payment: next counter, running total against the voucher. */
     PaymentInstruction nextInstruction(String payeeVpa, long amountPaise) {
         counter++;
         cumulative += amountPaise;
@@ -51,30 +47,16 @@ final class SimPhone {
                 cumulative, voucher.voucher().serial(), System.currentTimeMillis());
     }
 
-    /** Signs, seals for the server and starts carrying the packet. */
-    MeshPacket send(PaymentInstruction instruction, ApiClient.ServerKeys server) {
-        MeshPacket packet = PaymentPackets.seal(PaymentPackets.sign(instruction, keys.getPrivate()),
-                server.packetKeyId(), server.packetKey(), INITIAL_TTL, System.currentTimeMillis());
-        carried.put(packet.packetId(), new ApiClient.CarriedPacket(packet, 0));
-        return packet;
+    SignedPayment sign(PaymentInstruction instruction) {
+        return PaymentPackets.sign(instruction, keys.getPrivate());
     }
 
-    MeshPacket pay(String payeeVpa, long amountPaise, ApiClient.ServerKeys server) {
-        return send(nextInstruction(payeeVpa, amountPaise), server);
+    void receive(SignedPayment payment) {
+        received.add(payment);
     }
 
-    /** Receives a packet from a neighbour, keeping the shortest route if it already has it. */
-    boolean receive(MeshPacket packet, int hops) {
-        ApiClient.CarriedPacket existing = carried.get(packet.packetId());
-        if (existing != null && existing.hops() <= hops) {
-            return false;
-        }
-        carried.put(packet.packetId(), new ApiClient.CarriedPacket(packet, hops));
-        return existing == null;
-    }
-
-    List<ApiClient.CarriedPacket> carried() {
-        return List.copyOf(carried.values());
+    List<SignedPayment> received() {
+        return List.copyOf(received);
     }
 
     String name() {
@@ -85,8 +67,8 @@ final class SimPhone {
         return vpa;
     }
 
-    boolean isBridge() {
-        return bridge;
+    String deviceId() {
+        return deviceId;
     }
 
     SignedVoucher voucher() {

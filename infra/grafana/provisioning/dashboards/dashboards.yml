@@ -1,7 +1,0 @@
-apiVersion: 1
-providers:
-  - name: offline-upi
-    folder: Offline UPI
-    type: file
-    options:
-      path: /var/lib/grafana/dashboards

@@ -1,131 +1,98 @@
 # Architecture
 
-Offline UPI Settlement Platform: phones pay each other with no internet, packets hop
-phone-to-phone over a mesh, and whichever phone reaches the internet first (a *bridge*)
-uploads them. The backend settles every payment **exactly once**, and **double-spending is
-impossible beyond a pre-locked offline balance** — and detected and frozen when attempted.
+One Spring Boot application (`settlement-service`) with a PostgreSQL database. Phones talk to it
+over plain REST. A small shared library (`common`) holds the payment models and signing code, so
+the server and the command-line phone simulator sign and check payments the same way.
 
-## 1. The two problems this solves
+## 1. Request flow
 
-| Problem | Why it is hard | How this system solves it |
+```
+Controller  ->  Service (@Transactional)  ->  Spring Data JPA repository  ->  PostgreSQL
+   api/          account/ device/ voucher/        domain/                     Flyway migrations
+                 settlement/ ledger/ idempotency/
+```
+
+* `api/` holds the REST controllers and request/response records (`ApiModels`). Bean Validation
+  checks request bodies; `GlobalExceptionHandler` turns errors into problem-detail JSON.
+* `config/SecurityConfig` protects `/api/v1/ops/**` with HTTP Basic (role `OPS`). The voucher and
+  sync endpoints are open at the filter level because each request carries a device signature
+  that the service checks.
+
+## 2. Accounts and the ledger
+
+Every user has two accounts: `MAIN` and `OFFLINE_ESCROW`. A `SYSTEM` account stands in for the
+bank, so the sum of every balance in the database is always zero.
+
+Money only moves through `LedgerService.post(...)`, which writes one `ledger_transactions` row and
+two or more `ledger_entries` rows whose debits equal their credits, and updates the balances.
+
+| Transaction | Debit | Credit |
 |---|---|---|
-| **Offline double-spend** | The server cannot see an offline payment until hours later. A sender can pay two shops with the same money. | Money is moved into an **offline escrow** before going offline, and the server issues a **signed voucher** (spending limit). Every payment is **signed by a hardware-bound device key** and carries a **monotonic counter** and **cumulative spend**. Reusing a counter or exceeding the voucher is cryptographic proof of fraud: the device is frozen, and the receiver is still paid from escrow up to the limit. |
-| **Reconnection surge** | When a network outage ends, thousands of bridges upload queued packets at once. Synchronous settlement collapses. | Bridges upload to a thin **gateway** that authenticates, rate-limits, de-duplicates and writes to **Kafka**, then returns `202`. Settlement consumers drain Kafka at their own pace. Notifications flow through a **transactional outbox**, so no event is lost or invented. |
+| Deposit | SYSTEM | user MAIN |
+| Load voucher | user MAIN | user OFFLINE_ESCROW |
+| Offline payment settled | payer OFFLINE_ESCROW | shop MAIN |
+| Expired voucher refund | user OFFLINE_ESCROW | user MAIN |
 
-## 2. Services
+`ReconciliationService` checks, nightly and on `GET /api/v1/ops/ledger/reconciliation`:
 
-```mermaid
-flowchart LR
-    subgraph Offline["Offline world"]
-      A[Payer phone] -- BLE / Wi-Fi Direct / QR --> B[Relay phones]
-      B -- gossip, TTL --> C[Bridge phone<br/>has internet]
-    end
-    C -- "HMAC-signed batch<br/>POST /api/v1/bridge/packets" --> G[bridge-gateway :8080]
-    G -- "dedupe" --> R[(Redis)]
-    G -- "packets.ingested<br/>(acks=all, idempotent)" --> K[[Kafka]]
-    K --> S[settlement-service :8081]
-    S --> P[(PostgreSQL<br/>ledger)]
-    S -- "outbox -> settlement.events" --> K
-    K --> N[notification-service :8082]
-    N --> P2[(PostgreSQL<br/>notifications)]
-    S -. failed .-> D[[packets.ingested.DLT]]
-```
+1. total debits = total credits;
+2. each account's balance = the sum of its ledger entries;
+3. all balances sum to zero;
+4. total escrow = the unspent value of all active vouchers.
 
-| Module | Responsibility |
-|---|---|
-| `common` | Wire protocol: hybrid encryption, Ed25519 signatures, packet sealing/opening, shared records. No Spring. |
-| `bridge-gateway` | Bridge authentication (HMAC-SHA256 + timestamp), per-bridge rate limiting, bulkhead back-pressure, Redis fast-path de-dupe, circuit breaker around Kafka. Stateless and horizontally scalable. |
-| `settlement-service` | Accounts, devices, voucher issuance, double-entry ledger, settlement engine, fraud alerts, key rotation, transactional outbox, nightly reconciliation. The only service that moves money. |
-| `notification-service` | Consumes settlement events and stores payer/payee notifications idempotently. |
-| `device-simulator` | Plays the phones: generates device keys, loads vouchers, signs payments, gossips them over a virtual mesh, uploads through bridges, and runs the reconnection-surge load test. |
+Every integration test also runs this check after it finishes.
 
-## 3. Payment lifecycle
+## 3. Settlement checks
 
-1. **Online, before going offline.** The user registers a device public key (Ed25519, in
-   production held in Android Keystore / StrongBox) and requests a voucher with a request
-   signed by that key. The ledger moves the amount `MAIN -> OFFLINE_ESCROW` and the server
-   returns a voucher signed with its own Ed25519 key:
-   `{serial, deviceId, payerVpa, limitPaise, issuedAt, expiresAt}`.
-2. **Offline payment.** The phone builds
-   `PaymentInstruction{paymentId, deviceId, payer, payee, amount, counter, cumulativeSpent, voucherSerial, createdAt}`,
-   signs it with the device key, then seals it for the server:
-   RSA-OAEP(SHA-256) wraps a fresh AES-256-GCM key; the server `keyId` is bound as AAD.
-   The merchant can verify the voucher signature and limits offline before accepting.
-3. **Mesh.** The sealed `MeshPacket{packetId, keyId, ttl, createdAt, ciphertext}` gossips across
-   phones. Relays cannot read or alter it (GCM tag), only forward it.
-4. **Upload.** Any bridge uploads batches. The gateway verifies the bridge's HMAC, rate-limits,
-   drops already-seen packet hashes and publishes to `packets.ingested` keyed by packet hash.
-5. **Settlement** (one database transaction, see below), then an outbox row.
-6. **Outbox publisher** relays `settlement.events`; notification service informs both parties.
-7. **Voucher expiry.** After `expiresAt + settlementGrace`, unspent escrow is refunded to `MAIN`.
+`SettlementService.settle(signedPayment)` runs these checks in order, in one transaction:
 
-## 4. Settlement algorithm (one DB transaction)
+| # | Check | Result if it fails |
+|---|---|---|
+| 1 | Required fields present and within length limits | `MALFORMED` |
+| 2 | Device is registered | `UNKNOWN_DEVICE` |
+| 3 | Ed25519 signature matches the device's public key | `BAD_SIGNATURE` + fraud alert (device **not** frozen, since anyone can name a victim's device id) |
+| 4 | Payment id already seen? Same content → `DUPLICATE`; different content → `DOUBLE_SPEND`, device frozen | |
+| 5 | Device is active | `DEVICE_BLOCKED` |
+| 6 | Payer VPA is the device owner | `PAYER_MISMATCH` |
+| 7 | Amount > 0 and payer ≠ payee | `INVALID_AMOUNT` |
+| 8 | Signed time not in the future (5 min skew) and not older than 7 days | `FUTURE_DATED` / `STALE` |
+| 9 | `(device, counter)` not used before (insert into `device_counters`) | `DOUBLE_SPEND`, device frozen |
+| 10 | Voucher exists, belongs to the device, is active and was valid when signed | `UNKNOWN_VOUCHER` / `VOUCHER_CLOSED` / `VOUCHER_EXPIRED` |
+| 11 | Amount fits in the voucher's remaining balance and the running total is consistent | `OVERSPEND`, device frozen |
+| 12 | Payee has an account | `UNKNOWN_PAYEE` |
+| 13 | Ledger post: escrow → payee | `INSUFFICIENT_ESCROW` (should never happen if 10–11 pass) |
 
-```
-packet hash already processed?                 -> DUPLICATE
-unknown keyId                                  -> REJECTED UNKNOWN_KEY
-decrypt / GCM tag / parse fails                -> REJECTED TAMPERED
-unknown device                                 -> REJECTED UNKNOWN_DEVICE
-device signature invalid                       -> REJECTED BAD_SIGNATURE   (+ fraud alert)
-paymentId already settled, same payload        -> DUPLICATE  (re-encrypted copy)
-paymentId already used, different payload      -> REJECTED DOUBLE_SPEND (+ freeze device)
-device FROZEN / REVOKED                        -> REJECTED DEVICE_BLOCKED
-payer != device owner                          -> REJECTED PAYER_MISMATCH
-createdAt in future / older than max age       -> REJECTED FUTURE_DATED / STALE
-counter already consumed by another payment    -> REJECTED DOUBLE_SPEND (+ freeze device, fraud alert)
-consume counter (unique (device_id, counter))
-lock voucher row (SELECT ... FOR UPDATE)
-voucher missing / other device                 -> REJECTED UNKNOWN_VOUCHER
-voucher closed / createdAt outside validity    -> REJECTED VOUCHER_CLOSED / VOUCHER_EXPIRED
-settled + amount > limit or bad cumulative     -> REJECTED OVERSPEND (+ freeze device)
-payee account missing                          -> REJECTED UNKNOWN_PAYEE
-ledger: debit payer ESCROW, credit payee MAIN  (accounts locked in id order -> no deadlocks)
-voucher.settled += amount
-insert payment, processed_packet, outbox event -> SETTLED
-```
+Rejections from step 4 onwards are saved in `offline_payments` with their reason, so ops can look
+any payment up later.
 
-Concurrency: the same packet arriving from 50 bridges at once, or two different payments
-reusing a counter at once, race on unique constraints (`processed_packets.packet_hash`,
-`device_counters(device_id, counter)`, `offline_payments.payment_id`). The loser's
-transaction rolls back completely and is **retried once**; the retry sees the winner's
-committed row and classifies itself correctly as `DUPLICATE` or `DOUBLE_SPEND`. Rejections
-are normal results, not exceptions, so they commit and are auditable.
+## 4. Concurrency
 
-## 5. Data model (settlement-service)
+* **Same payment, two uploads at once.** Both transactions try to insert the same `payment_id` (or
+  the same `(device, counter)`). One fails with a unique-key violation, is rolled back, and is
+  retried up to three times; on retry it finds the first one's row and returns `DUPLICATE`.
+* **Different payments, same accounts.** `LedgerService` locks the involved account rows with
+  `SELECT … FOR UPDATE`, always in ascending id order, so two transactions cannot deadlock and no
+  update is lost. Each account also has a JPA `@Version` column.
+* **Payments against one voucher.** The voucher row is locked (`PESSIMISTIC_WRITE`) while its
+  remaining balance is checked and updated. The expiry job takes the same lock, so a late payment
+  and the refund cannot both spend the remainder.
+* **Deposit retries.** `IdempotencyService` inserts the `Idempotency-Key` row and flushes it
+  before any money moves, so concurrent retries with the same key collide on the primary key and
+  only one deposit happens.
+
+These cases are covered by tests that start 2, 50 or 100 threads at the same instant, on H2 and on
+PostgreSQL.
+
+## 5. Data model
 
 | Table | Purpose |
 |---|---|
-| `accounts` | One row per `(vpa, kind)`; kinds `MAIN`, `OFFLINE_ESCROW`, `SYSTEM`. Cached balance + `@Version`. |
-| `ledger_transactions`, `ledger_entries` | Double-entry journal. Every transaction's debits equal its credits. Balances are never edited without entries. |
-| `devices` | Registered device public keys, status, last signed-request timestamp (anti-replay). |
-| `vouchers` | Offline spending allowances: limit, settled so far, validity, status. |
-| `device_counters` | `(device_id, counter)` primary key: each counter can be spent once. |
-| `offline_payments` | Every attributable payment, settled or rejected, with reason, bridge and hop count. |
-| `processed_packets` | Every packet hash ever seen, with outcome. The idempotency record. |
-| `fraud_alerts` | Double-spend, overspend and forged-signature evidence. |
-| `outbox_events` | Events written in the settlement transaction, relayed to Kafka afterwards. |
-| `server_keys` | RSA packet keys and Ed25519 voucher keys, private halves AES-GCM-encrypted with a master secret. Retired keys still decrypt in-flight packets. |
-
-## 6. Invariants checked by reconciliation
-
-* Sum of all debits == sum of all credits.
-* Sum of all account balances == 0 (the `SYSTEM` funding account mirrors external money).
-* Each account's cached balance == net of its ledger entries.
-* For each voucher, `settled <= limit` and `escrow >= sum(limit - settled)` of open vouchers.
-
-The nightly `ReconciliationService` checks these and exposes the result at
-`GET /api/v1/ops/ledger/reconciliation` and as the `offlineupi.reconciliation.mismatches` metric.
-
-## 7. Reliability choices
-
-| Concern | Choice |
-|---|---|
-| Lost upload | Gateway returns `202` only after Kafka acknowledges with `acks=all`. On failure it forgets the de-dupe marks so the bridge's retry is accepted. |
-| Duplicate upload | Redis `SET NX` fast path in the gateway; the database unique key is the real guarantee. Redis outage fails open. |
-| Poison message | Non-retryable errors (bad JSON) go straight to `packets.ingested.DLT`; transient errors retry 3 times first. |
-| Lost notification | Transactional outbox: the event row commits with the ledger change. Publisher uses `FOR UPDATE SKIP LOCKED` so several instances can run. |
-| Surge | Kafka buffers; per-bridge rate limiter (`429`), global bulkhead and circuit breaker (`503` + `Retry-After`). |
-| Key compromise / rotation | Packets carry `keyId`; rotation keeps old keys decrypt-only. |
-| Observability | Micrometer metrics to Prometheus/Grafana; OpenTelemetry traces across HTTP and Kafka to Jaeger. |
-
-See [THREAT_MODEL.md](THREAT_MODEL.md) for attacks and mitigations.
+| `accounts` | Balance per (VPA, kind), with a `version` column |
+| `ledger_transactions`, `ledger_entries` | Double-entry ledger |
+| `devices` | Registered phones: owner, Ed25519 public key, status, last voucher-request timestamp |
+| `vouchers` | Offline spending limits: limit, settled, refunded, status, validity |
+| `device_counters` | Primary key `(device_id, counter)`: the double-spend guard |
+| `offline_payments` | Every attributable payment, settled or rejected, with the reason |
+| `fraud_alerts` | Double-spend, overspend and bad-signature events |
+| `idempotency_keys` | Deposit keys, request hash and saved response |
+| `server_keys` | The server's Ed25519 voucher-signing key pair |
